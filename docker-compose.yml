@@ -1,0 +1,186 @@
+
+services:
+  redis:
+      image: redis:7
+      container_name: redis
+      ports:
+        - "6379:6379"
+
+  # ─────────────────────────────────────────────
+  # Zookeeper — manages the Kafka cluster
+  # ─────────────────────────────────────────────
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.0
+    container_name: zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+
+  # ─────────────────────────────────────────────
+  # Kafka Broker — the message bus
+  # ─────────────────────────────────────────────
+  kafka:
+    image: confluentinc/cp-kafka:7.6.0
+    container_name: kafka
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"       # for apps running on your host machine
+      - "29092:29092"     # for apps running inside Docker network
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"   # topics auto-created when you produce to them
+      KAFKA_LOG_RETENTION_HOURS: 1              # short retention for learning
+    healthcheck:
+      test: ["CMD", "kafka-topics", "--list", "--bootstrap-server", "localhost:9092"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+
+  # ─────────────────────────────────────────────
+  # Kafka UI — visual explorer at localhost:8080
+  # ─────────────────────────────────────────────
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: kafka-ui
+    depends_on:
+      - kafka
+    ports:
+      - "8080:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+
+  # ─────────────────────────────────────────────
+  # (Optional) Init — creates sample topics
+  # Remove this service once you're comfortable
+  # ─────────────────────────────────────────────
+  kafka-init:
+    image: confluentinc/cp-kafka:7.6.0
+    container_name: kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command: |
+      "
+      echo 'Creating topics...'
+      kafka-topics --create --if-not-exists \
+        --bootstrap-server kafka:29092 \
+        --topic orders \
+        --partitions 3 \
+        --replication-factor 1
+
+      kafka-topics --create --if-not-exists \
+        --bootstrap-server kafka:29092 \
+        --topic events \
+        --partitions 3 \
+        --replication-factor 1
+
+      echo 'Topics created:'
+      kafka-topics --list --bootstrap-server kafka:29092
+      "
+    restart: "no"
+  taskmanager:
+    build:
+      context: .
+      dockerfile: flink.Dockerfile
+    image: my-flink
+    container_name: taskmanager
+    hostname: taskmanager
+    depends_on:
+      - jobmanager
+    volumes:
+    - ./jobs:/opt/flink/jobs
+    - ./usrlib:/opt/flink/usrlib
+    command: taskmanager
+    scale: 1
+    environment:
+      - |
+        FLINK_PROPERTIES=
+        jobmanager.rpc.address: jobmanager
+        taskmanager.numberOfTaskSlots: 6 
+        taskmanager.memory.task.off-heap.size: 256mb
+        taskmanager.memory.framework.off-heap.size: 128mb
+        taskmanager.memory.process.size: 2048mb
+
+  jobmanager:
+    build:
+      context: .
+      dockerfile: flink.Dockerfile
+    image: my-flink
+    container_name: jobmanager
+    hostname: jobmanager
+    ports:
+      - "8082:8082"
+    volumes:
+    - ./jobs:/opt/flink/jobs
+    - ./usrlib:/opt/flink/usrlib
+    command: jobmanager
+    environment:
+      - |
+        FLINK_PROPERTIES=
+        jobmanager.rpc.address: jobmanager
+        rest.address: jobmanager
+        rest.port: 8082
+
+  postgres:
+    image: postgres:16
+    container_name: postgres
+    environment:
+      POSTGRES_DB: flink_demo
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+  pgadmin:
+    image: dpage/pgadmin4
+    container_name: pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@admin.com
+      PGADMIN_DEFAULT_PASSWORD: admin
+    ports:
+      - "5050:80"
+    depends_on:
+      - postgres
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.0
+    container_name: elasticsearch
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - xpack.security.http.ssl.enabled=false
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200 >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.15.0
+    container_name: kibana
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    ports:
+      - "5601:5601"
+
+volumes:
+  postgres-data:
+  elasticsearch-data:
