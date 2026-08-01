@@ -1,10 +1,10 @@
 import json
 from kafka import KafkaProducer
-from data.generate_data import generate_click_data
+from dataService.generateData import generateClickData
 
 producer = KafkaProducer(bootstrap_servers='localhost:9092')
 
-for data in generate_click_data(5):
+for data in generateClickData(10000000):
     print(data)
     producer.send(
         "orders",

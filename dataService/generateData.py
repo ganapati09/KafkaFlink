@@ -9,7 +9,7 @@ TITLES = ["Stranger Things", "The Crown", "Wednesday", "Money Heist", "Dark"]
 CHOICES = ['Login', 'Search', 'startPlay', 'pausePlay', 
            'titleClick', 'thumbsUp', 'thumbsDown', 'ProfileAction', 'addToWatchList']
 
-def generate_click_data(num_records: int):
+def generateClickData(num_records: int):
     for record in range(num_records):
         user_id = random.choice([i for i in range(1, 10000)])
         yield {
@@ -21,7 +21,7 @@ def generate_click_data(num_records: int):
             'timstamp' : datetime.now()
         }
 
-def generate_users():
+def generateUsers():
     for i in range(1, 10000):
         customer_id = i
         customer_name = fake.name()

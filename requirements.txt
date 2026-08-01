@@ -1,0 +1,7 @@
+# PyFlink version must match the Flink 1.19.0 Docker image.
+apache-flink==1.19.0
+
+# Click-event producer and sample-data generator.
+kafka-python
+requests
+Faker
