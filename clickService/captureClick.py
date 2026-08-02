@@ -4,7 +4,7 @@ from dataService.generateData import generateClickData
 
 producer = KafkaProducer(bootstrap_servers='localhost:9092')
 
-for data in generateClickData(10000000):
+for data in generateClickData(100000000):
     print(data)
     producer.send(
         "orders",

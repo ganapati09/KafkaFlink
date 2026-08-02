@@ -6,11 +6,15 @@ from pyflink.common.serialization import SimpleStringSchema
 from pyflink.common.typeinfo import Types
 from pyflink.datastream import StreamExecutionEnvironment
 from pyflink.datastream.connectors.kafka import KafkaOffsetsInitializer, KafkaSource
-from pyflink.datastream.functions import KeyedProcessFunction
+# Import Flink functions for keyed aggregation and task-local Elasticsearch writing.
+from pyflink.datastream.functions import KeyedProcessFunction, MapFunction
 from pyflink.datastream.state import MapStateDescriptor
+from elasticsearch import Elasticsearch
 
 KAFKA_BOOTSTRAP_SERVERS = "kafka:29092"
 ORDERS_TOPIC = "orders"
+ELASTICSEARCH_URL = "http://elasticsearch:9200"
+METRICS_INDEX = "order_dashboard_metrics"
 
 
 class ActiveViewersTopFive(KeyedProcessFunction):
@@ -72,6 +76,45 @@ class ActiveViewersTopFive(KeyedProcessFunction):
         )
 
 
+# Define a Flink map function that writes the current metric for each title to Elasticsearch.
+class ElasticsearchMetricsWriter(MapFunction):
+    # Create the Elasticsearch connection in each Flink task process.
+    def open(self, runtime_context):
+        # Connect to Elasticsearch through the Docker-network service address.
+        self.elasticsearch = Elasticsearch(ELASTICSEARCH_URL)
+
+    # Index every title in one top-five snapshot and pass the snapshot through unchanged.
+    def map(self, value):
+        # Decode the top-five snapshot string emitted by the stateful aggregation.
+        snapshot = json.loads(value)
+        # Process every title and active-viewer count in the current ranking.
+        for title_metric in snapshot["top_5_active_titles"]:
+            # Build one flat Elasticsearch document, which Kibana can aggregate by title.
+            document = {
+                # Save the event time as Elasticsearch's standard time field.
+                "@timestamp": snapshot["event_time"].replace(" ", "T"),
+                # Store the individual movie or series title.
+                "title": title_metric["title"],
+                # Store the current number of viewers watching that title.
+                "active_viewers": title_metric["active_viewers"],
+            }
+            # Upsert by title so Elasticsearch always holds the latest count for that title.
+            self.elasticsearch.index(
+                # Write the document to the index dedicated to dashboard metrics.
+                index=METRICS_INDEX,
+                # Use the title as the stable document ID for the current-viewers dashboard.
+                id=document["title"],
+                # Send the flat metric document as the Elasticsearch document body.
+                document=document,
+            )
+        # Return the original snapshot so the downstream print sink keeps this branch running.
+        return value
+
+    # Close the task-local Elasticsearch connection when Flink stops this function.
+    def close(self):
+        # Release the Elasticsearch client's HTTP resources.
+        self.elasticsearch.close()
+
 env = StreamExecutionEnvironment.get_execution_environment()
 env.set_parallelism(6)
 
@@ -97,7 +140,16 @@ top_five_active_titles = (
     .process(ActiveViewersTopFive(), output_type=Types.STRING())
 )
 
-# Prints JSON snapshots to the TaskManager log; these can later be sent to Elasticsearch.
-top_five_active_titles.print()
+# Attach the Elasticsearch writer and retain the JSON snapshot for terminal logging.
+elasticsearch_metrics = top_five_active_titles.map(
+    # Write one current metric document per title in every top-five snapshot.
+    ElasticsearchMetricsWriter(),
+    # Declare that the writer returns the original JSON string.
+    output_type=Types.STRING(),
+)
+# Name the Elasticsearch-writing operator in the Flink dashboard.
+elasticsearch_metrics.name("Elasticsearch top-five metrics")
+# Print the successfully indexed snapshots to the TaskManager log.
+elasticsearch_metrics.print()
 
 env.execute("top-five-active-viewers")
