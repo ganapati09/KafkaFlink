@@ -1,6 +1,6 @@
 import random
 import requests
-from datetime import datetime
+from datetime import datetime, timedelta
 from faker import Faker
 
 fake = Faker()
@@ -12,25 +12,40 @@ CHOICES = ['Login', 'Search', 'startPlay', 'pausePlay',
 def generateClickData(num_records: int, device_id: int):
     for _ in range(num_records):
         user_id = random.randint(1, 4999)
-        event = {
+        campaign_id = random.randint(1, 9)
+        ad_id = random.randint(1, 14)
+        click_time = datetime.now()
+        event_type = random.choice(["click", "start", "pause", "search"])
+        click_event = {
             "event_id": fake.uuid4(),
             "user_id": user_id,
             "device_id": device_id,
-            "event_type": random.choice(["click", "start", "pause", "search"]),
-            "campaign_id": random.randint(1, 9),
-            "ad_id": random.randint(1, 14),
-            "timestamp": datetime.now().isoformat(),
+            "event_type": event_type,
+            "campaign_id": campaign_id,
+            "ad_id": ad_id,
+            "timestamp": click_time.isoformat()
         }
 
-        if event["event_type"] == "click":
+        impression_event = {
+            "event_id": fake.uuid4(),
+            "user_id": user_id,
+            'device_id' : device_id,
+            "event_type": random.choice(["ad-show"]),
+            "campaign_id": random.randint(1, 9),
+            "ad_id": random.randint(1, 14),
+            "ad_start_time": click_time - timedelta(seconds=random.choice(range(1, 9))),
+            "ad_start_time": click_time if event_type == 'click' else click_time - timedelta(seconds=random.choice(range(10, 30))),
+        }
+
+        if click_event["event_type"] == "click":
             response = requests.put(
                 f"http://localhost:8000/purchase/{user_id}",
-                json=event,
+                json=click_event,
                 timeout=5,
             )
             response.raise_for_status()
 
-        yield event
+        yield click_event, impression_event
         
         
 # def generateUsers():
