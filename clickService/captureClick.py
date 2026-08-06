@@ -5,10 +5,15 @@ from dataService.generateData import generateClickData
 
 
 def func(device_id: int):
-    for data in generateClickData(10, device_id):
+    for click_event, impression_event in generateClickData(10, device_id):
         producer.send(
-            "orders",
-            json.dumps(data, default=str).encode("utf-8")
+            "clicks",
+            json.dumps(click_event, default=str).encode("utf-8")
+        )
+
+        producer.send(
+            "impressions",
+            json.dumps(impression_event, default=str).encode("utf-8")
         )
 
     producer.flush()
