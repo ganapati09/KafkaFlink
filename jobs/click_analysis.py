@@ -38,8 +38,16 @@ class RunProgram():
         events = env.from_source(
             impression_source, WatermarkStrategy.no_watermarks(), "ad clicks"
         )
-        raw_clicks = events.map(json.loads)
-        raw_clicks.print()
+
+        raw_imp = events.map(json.loads)
+
+        key_by_imp = raw_imp.key_by(
+            lambda imp: imp['ad_id']
+        ).process(
+            CountTotalImpressions()
+        )
+
+        key_by_imp.print()
 
 class CountTotalClick(KeyedProcessFunction):
     def open(self, runtime_context):
@@ -61,10 +69,21 @@ class CountTotalClick(KeyedProcessFunction):
 
 class CountTotalImpressions(KeyedProcessFunction):
     def open(self, runtime_context):
-        return super().open(runtime_context)
+        self.total_impressions = runtime_context.get_state(
+            ValueStateDescriptor('total-impressions', Types.LONG())
+        )
 
     def process_element(self, value, ctx):
-        return super().process_element(value, ctx)
+        current = self.total_impressions.value or 0
+
+        updated = current + 1
+
+        self.total_impressions.update(updated)
+
+        yield {
+            'ad_id': value['ad_id'],
+            'total_impressions': updated
+        }
     
 env = StreamExecutionEnvironment.get_execution_environment()
 env.set_parallelism(6)
